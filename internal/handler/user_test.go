@@ -294,50 +294,16 @@ func TestUserHandler_CreateUser_PasswordOver72UTF8BytesReturns400InvalidValue(t 
 	}
 }
 
-func TestUserHandler_ReplaceUser_InvalidPasswordReturns400BeforeAsyncDispatch(t *testing.T) {
-	t.Parallel()
+type invalidReplaceUserPayload struct {
+	name string
+	body map[string]any
+}
+
+func assertReplaceUserReturns400BeforeAsyncDispatch(t *testing.T, invalidPayloads []invalidReplaceUserPayload) {
+	t.Helper()
 
 	wsID := uuid.New()
 	userID := uuid.New()
-
-	invalidPayloads := []struct {
-		name string
-		body map[string]any
-	}{
-		{
-			name: "over 72 ASCII bytes",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": strings.Repeat("x", 73),
-			},
-		},
-		{
-			name: "empty password",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": "",
-			},
-		},
-		{
-			name: "non-string password",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": 12345,
-			},
-		},
-		{
-			name: "mixed valid password and invalid Password sibling",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": "ValidPassword!1",
-				"Password": 12345,
-			},
-		},
-	}
 
 	for _, tc := range invalidPayloads {
 		for _, asyncMode := range []bool{false, true} {
@@ -377,23 +343,57 @@ func TestUserHandler_ReplaceUser_InvalidPasswordReturns400BeforeAsyncDispatch(t 
 				eventCount := len(asyncRepo.events)
 				asyncRepo.mu.Unlock()
 				if eventCount != 0 {
-					t.Fatalf("expected 0 async events queued for invalid password, got %d", eventCount)
+					t.Fatalf("expected 0 async events queued, got %d", eventCount)
 				}
 			})
 		}
 	}
 }
 
+func TestUserHandler_ReplaceUser_InvalidPasswordReturns400BeforeAsyncDispatch(t *testing.T) {
+	t.Parallel()
+
+	assertReplaceUserReturns400BeforeAsyncDispatch(t, []invalidReplaceUserPayload{
+		{
+			name: "over 72 ASCII bytes",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": strings.Repeat("x", 73),
+			},
+		},
+		{
+			name: "empty password",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": "",
+			},
+		},
+		{
+			name: "non-string password",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": 12345,
+			},
+		},
+		{
+			name: "mixed valid password and invalid Password sibling",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": "ValidPassword!1",
+				"Password": 12345,
+			},
+		},
+	})
+}
+
 func TestUserHandler_ReplaceUser_MissingOrInvalidUserNameReturns400BeforeAsyncDispatch(t *testing.T) {
 	t.Parallel()
 
-	wsID := uuid.New()
-	userID := uuid.New()
-
-	invalidPayloads := []struct {
-		name string
-		body map[string]any
-	}{
+	assertReplaceUserReturns400BeforeAsyncDispatch(t, []invalidReplaceUserPayload{
 		{
 			name: "omitted userName",
 			body: map[string]any{
@@ -429,51 +429,7 @@ func TestUserHandler_ReplaceUser_MissingOrInvalidUserNameReturns400BeforeAsyncDi
 				"userName": 12345,
 			},
 		},
-	}
-
-	for _, tc := range invalidPayloads {
-		for _, asyncMode := range []bool{false, true} {
-			mode := "sync"
-			if asyncMode {
-				mode = "respond-async"
-			}
-			t.Run(tc.name+"/"+mode, func(t *testing.T) {
-				asyncRepo := newMockAsyncEventRepo()
-				uh := NewUserHandler(nil, nil, nil, asyncRepo)
-
-				rawBody, _ := json.Marshal(tc.body)
-				rec := httptest.NewRecorder()
-				req := httptest.NewRequest(http.MethodPut, "/Users/"+userID.String(), strings.NewReader(string(rawBody)))
-				if asyncMode {
-					req.Header.Set("Prefer", "respond-async")
-				}
-				ctx := context.WithValue(req.Context(), middleware.WorkspaceIDKey, wsID)
-				rctx := chi.NewRouteContext()
-				rctx.URLParams.Add("workspaceId", wsID.String())
-				rctx.URLParams.Add("id", userID.String())
-				req = req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
-
-				uh.ReplaceUser(rec, req)
-
-				if rec.Code != http.StatusBadRequest {
-					t.Fatalf("status = %d, want 400 (not 202 Accepted); body=%s", rec.Code, rec.Body.String())
-				}
-				var resp map[string]any
-				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-					t.Fatalf("invalid JSON: %v", err)
-				}
-				if resp["status"] != "400" || resp["scimType"] != "invalidValue" {
-					t.Fatalf("got status=%v scimType=%v, want 400 invalidValue", resp["status"], resp["scimType"])
-				}
-				asyncRepo.mu.Lock()
-				eventCount := len(asyncRepo.events)
-				asyncRepo.mu.Unlock()
-				if eventCount != 0 {
-					t.Fatalf("expected 0 async events queued for invalid userName, got %d", eventCount)
-				}
-			})
-		}
-	}
+	})
 }
 
 func TestUserHandler_OversizedAndDeepFilter_Returns400InvalidFilter(t *testing.T) {

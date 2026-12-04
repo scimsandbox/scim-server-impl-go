@@ -422,3 +422,95 @@ func TestBulkReplaceGroup_MemberTypeImmutabilityAndNotFoundBeforeValidation(t *t
 		t.Fatalf("op[2] expected 404 for non-existent group before 400 displayName check, got %v: %v", op2["status"], op2)
 	}
 }
+
+func TestBulkReplaceUser_MissingUserNameReturns400AndValidPutSucceeds(t *testing.T) {
+	env := setupTestEnv(t)
+
+	wsID := uuid.New()
+	token := generateToken()
+	seedWorkspaceAndToken(t, env.ctx, wsID, token)
+
+	missingUserID := uuid.New()
+	validUserID := uuid.New()
+	seedUser(t, env.ctx, wsID, missingUserID, "bulk.missing@example.com", "Before Missing")
+	seedUser(t, env.ctx, wsID, validUserID, "bulk.valid@example.com", "Before Valid")
+
+	bulkBody := fmt.Sprintf(`{
+		"schemas": ["urn:ietf:params:scim:api:messages:2.0:BulkRequest"],
+		"Operations": [
+			{
+				"method": "PUT",
+				"path": "/Users/%s",
+				"data": {
+					"schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+					"displayName": "Should Not Apply"
+				}
+			},
+			{
+				"method": "PUT",
+				"path": "/Users/%s",
+				"data": {
+					"schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+					"userName": "bulk.valid@example.com",
+					"displayName": "After Valid"
+				}
+			}
+		]
+	}`, missingUserID, validUserID)
+
+	resp := doRequest(t, http.MethodPost, scimURL(env.server.URL, wsID, "/Bulk"), token, bulkBody)
+	respBody := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bulk PUT envelope: expected 200, got %d: %s", resp.StatusCode, respBody)
+	}
+
+	var result map[string]any
+	if err := json.Unmarshal([]byte(respBody), &result); err != nil {
+		t.Fatalf("unmarshal bulk response: %v", err)
+	}
+	ops, ok := result["Operations"].([]any)
+	if !ok || len(ops) != 2 {
+		t.Fatalf("expected 2 operations, got %v", ops)
+	}
+
+	op0 := ops[0].(map[string]any)
+	if op0["status"] != "400" {
+		t.Fatalf("op[0] expected status 400 for missing userName, got %v: %v", op0["status"], op0)
+	}
+	if respObj, ok := op0["response"].(map[string]any); !ok || respObj["scimType"] != "invalidValue" {
+		t.Fatalf("op[0] expected scimType=invalidValue, got %v", op0["response"])
+	}
+
+	op1 := ops[1].(map[string]any)
+	if op1["status"] != "200" {
+		t.Fatalf("op[1] expected status 200 for valid bulk PUT, got %v: %v", op1["status"], op1)
+	}
+
+	// Verify rejected bulk PUT left the first user untouched.
+	getMissing := doRequest(t, http.MethodGet, scimURL(env.server.URL, wsID, "/Users/"+missingUserID.String()), token, "")
+	getMissingBody := readBody(t, getMissing)
+	if getMissing.StatusCode != http.StatusOK {
+		t.Fatalf("GET untouched user: expected 200, got %d: %s", getMissing.StatusCode, getMissingBody)
+	}
+	var untouched map[string]any
+	if err := json.Unmarshal([]byte(getMissingBody), &untouched); err != nil {
+		t.Fatalf("unmarshal untouched user: %v", err)
+	}
+	if untouched["userName"] != "bulk.missing@example.com" || untouched["displayName"] != "Before Missing" {
+		t.Fatalf("rejected bulk PUT mutated user: userName=%v displayName=%v", untouched["userName"], untouched["displayName"])
+	}
+
+	// Verify valid bulk PUT updated the second user.
+	getValid := doRequest(t, http.MethodGet, scimURL(env.server.URL, wsID, "/Users/"+validUserID.String()), token, "")
+	getValidBody := readBody(t, getValid)
+	if getValid.StatusCode != http.StatusOK {
+		t.Fatalf("GET updated user: expected 200, got %d: %s", getValid.StatusCode, getValidBody)
+	}
+	var updated map[string]any
+	if err := json.Unmarshal([]byte(getValidBody), &updated); err != nil {
+		t.Fatalf("unmarshal updated user: %v", err)
+	}
+	if updated["userName"] != "bulk.valid@example.com" || updated["displayName"] != "After Valid" {
+		t.Fatalf("valid bulk PUT did not update user: userName=%v displayName=%v", updated["userName"], updated["displayName"])
+	}
+}

@@ -76,6 +76,29 @@ func UserToScimResponse(user *model.ScimUser, baseURL string, groups []map[strin
 	return result
 }
 
+// ValidateRequiredUserNameValue validates a single userName attribute value per RFC 7643 §4.1.1.
+// Used by POST/PUT handlers, ApplyFromScimInput, and PATCH so all mutation paths agree.
+func ValidateRequiredUserNameValue(value any) (string, error) {
+	s, err := parseStrictStringPtr(value, "userName")
+	if err != nil {
+		return "", err
+	}
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return "", NewScimError(400, "invalidValue", "userName is required")
+	}
+	return *s, nil
+}
+
+// ExtractRequiredUserName extracts and validates the required "userName" attribute from a
+// normalized User payload map.
+func ExtractRequiredUserName(input map[string]any) (string, error) {
+	rawUN, hasUN := input["userName"]
+	if !hasUN {
+		return "", NewScimError(400, "invalidValue", "userName is required")
+	}
+	return ValidateRequiredUserNameValue(rawUN)
+}
+
 func ApplyFromScimInput(user *model.ScimUser, input map[string]any) error {
 	rawPw, hasPw, err := extractAndValidatePassword(input)
 	if err != nil {
@@ -364,17 +387,12 @@ func putCollection(m map[string]any, key string, items []map[string]any) {
 }
 
 func applySimpleAttributes(user *model.ScimUser, input map[string]any, rawPw *string, hasPw bool) error {
-	if rawUN, ok := input["userName"]; ok && rawUN != nil {
-		s, err := parseStrictStringPtr(rawUN, "userName")
+	if rawUN, ok := input["userName"]; ok {
+		userName, err := ValidateRequiredUserNameValue(rawUN)
 		if err != nil {
 			return err
 		}
-		if s == nil || *s == "" {
-			return NewScimError(400, "invalidValue", "userName is required")
-		}
-		user.UserName = *s
-	} else if _, ok := input["userName"]; ok && input["userName"] == nil {
-		return NewScimError(400, "invalidValue", "userName is required")
+		user.UserName = userName
 	}
 	if v, ok := input["externalId"]; ok {
 		s, err := parseStrictStringPtr(v, "externalId")

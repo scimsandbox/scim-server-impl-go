@@ -220,20 +220,16 @@ func setSingleAttribute(user *model.ScimUser, path string, value any) error {
 	}
 	switch lower {
 	case "username":
-		s, err := parseStrictStringPtr(value, "userName")
+		if value == nil {
+			return NewScimError(400, "invalidValue", "userName cannot be null")
+		}
+		// userName is REQUIRED (RFC 7643 §4.1.1). Delegate to the shared validator so
+		// direct PATCH, bulk PATCH, POST, and PUT enforce the exact same rule.
+		userName, err := ValidateRequiredUserNameValue(value)
 		if err != nil {
 			return err
 		}
-		if s == nil {
-			return NewScimError(400, "invalidValue", "userName cannot be null")
-		}
-		// userName is REQUIRED (RFC 7643 §4.1). Guarding here rather than in the
-		// handlers keeps direct PATCH and bulk PATCH from drifting apart: add,
-		// replace and pathless value-map operations all funnel through this call.
-		if *s == "" {
-			return NewScimError(400, "invalidValue", "userName is required")
-		}
-		user.UserName = *s
+		user.UserName = userName
 	case "externalid":
 		s, err := parseStrictStringPtr(value, "externalId")
 		if err != nil {

@@ -46,28 +46,12 @@ func NewUserHandler(
 	}
 }
 
-func extractRequiredUserName(input map[string]any) (string, error) {
-	rawUN, hasUN := input["userName"]
-	if !hasUN || rawUN == nil {
-		return "", scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required")
-	}
-	userName, okUN := rawUN.(string)
-	if !okUN {
-		return "", scim.NewScimError(http.StatusBadRequest, "invalidValue", "Attribute 'userName' must be a string")
-	}
-	userName = scim.NormalizeNFC(userName)
-	if strings.TrimSpace(userName) == "" {
-		return "", scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required")
-	}
-	return userName, nil
-}
-
 func prepareAndValidateUserInput(input map[string]any) (map[string]any, string, error) {
 	if err := scim.ValidatePasswordInput(input); err != nil {
 		return nil, "", err
 	}
 	normalized := scim.NormalizeUserInput(input)
-	userName, err := extractRequiredUserName(normalized)
+	userName, err := scim.ExtractRequiredUserName(normalized)
 	if err != nil {
 		return nil, "", err
 	}

@@ -307,6 +307,9 @@ func TestReplaceUser_MissingUserNameReturns400AndPreservesState(t *testing.T) {
 	}
 	userID := created["id"].(string)
 	initialETag := resp.Header.Get("ETag")
+	if initialETag == "" {
+		t.Fatal("create response missing ETag header")
+	}
 
 	putBody := `{
 		"schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],

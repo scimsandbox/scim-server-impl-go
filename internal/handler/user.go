@@ -46,6 +46,22 @@ func NewUserHandler(
 	}
 }
 
+func extractRequiredUserName(input map[string]any) (string, error) {
+	rawUN, hasUN := input["userName"]
+	if !hasUN || rawUN == nil {
+		return "", scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required")
+	}
+	userName, okUN := rawUN.(string)
+	if !okUN {
+		return "", scim.NewScimError(http.StatusBadRequest, "invalidValue", "Attribute 'userName' must be a string")
+	}
+	userName = scim.NormalizeNFC(userName)
+	if strings.TrimSpace(userName) == "" {
+		return "", scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required")
+	}
+	return userName, nil
+}
+
 func (h *UserHandler) executeCreateUser(ctx context.Context, wsID uuid.UUID, baseURL string, body map[string]any) (*model.ScimUser, error) {
 	if h.userRepo == nil {
 		return nil, scim.NewScimError(http.StatusInternalServerError, "", "Internal error")
@@ -56,10 +72,9 @@ func (h *UserHandler) executeCreateUser(ctx context.Context, wsID uuid.UUID, bas
 	}
 	body = scim.NormalizeUserInput(body)
 
-	userName, _ := body["userName"].(string)
-	userName = scim.NormalizeNFC(userName)
-	if userName == "" {
-		return nil, scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required")
+	userName, err := extractRequiredUserName(body)
+	if err != nil {
+		return nil, err
 	}
 
 	exists, err := h.userRepo.ExistsByUserNameAndWorkspaceID(ctx, userName, wsID)
@@ -114,9 +129,11 @@ func (h *UserHandler) executeReplaceUser(ctx context.Context, wsID, userID uuid.
 	}
 	body = scim.NormalizeUserInput(body)
 
-	newUserName, _ := body["userName"].(string)
-	newUserName = scim.NormalizeNFC(newUserName)
-	if newUserName != "" && !strings.EqualFold(newUserName, user.UserName) {
+	newUserName, err := extractRequiredUserName(body)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(newUserName, user.UserName) {
 		exists, err := h.userRepo.ExistsByUserNameAndWorkspaceID(ctx, newUserName, wsID)
 		if err != nil {
 			return nil, scim.NewScimError(http.StatusInternalServerError, "", "Internal error")
@@ -244,10 +261,8 @@ func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	input = scim.NormalizeUserInput(input)
 
-	userName, _ := input["userName"].(string)
-	userName = scim.NormalizeNFC(userName)
-	if userName == "" {
-		scim.WriteScimError(w, scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required"))
+	if _, err := extractRequiredUserName(input); err != nil {
+		scim.WriteErrorFromAny(w, err)
 		return
 	}
 
@@ -450,6 +465,10 @@ func (h *UserHandler) ReplaceUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input = scim.NormalizeUserInput(input)
+	if _, err := extractRequiredUserName(input); err != nil {
+		scim.WriteErrorFromAny(w, err)
+		return
+	}
 
 	baseURL := buildBaseURL(r)
 	ifMatch := r.Header.Get("If-Match")

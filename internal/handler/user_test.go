@@ -384,6 +384,98 @@ func TestUserHandler_ReplaceUser_InvalidPasswordReturns400BeforeAsyncDispatch(t 
 	}
 }
 
+func TestUserHandler_ReplaceUser_MissingOrInvalidUserNameReturns400BeforeAsyncDispatch(t *testing.T) {
+	t.Parallel()
+
+	wsID := uuid.New()
+	userID := uuid.New()
+
+	invalidPayloads := []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "omitted userName",
+			body: map[string]any{
+				"schemas":     []string{scim.UserSchemaURN},
+				"displayName": "After",
+			},
+		},
+		{
+			name: "null userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": nil,
+			},
+		},
+		{
+			name: "empty userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "",
+			},
+		},
+		{
+			name: "whitespace userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "   ",
+			},
+		},
+		{
+			name: "non-string userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": 12345,
+			},
+		},
+	}
+
+	for _, tc := range invalidPayloads {
+		for _, asyncMode := range []bool{false, true} {
+			mode := "sync"
+			if asyncMode {
+				mode = "respond-async"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				asyncRepo := newMockAsyncEventRepo()
+				uh := NewUserHandler(nil, nil, nil, asyncRepo)
+
+				rawBody, _ := json.Marshal(tc.body)
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPut, "/Users/"+userID.String(), strings.NewReader(string(rawBody)))
+				if asyncMode {
+					req.Header.Set("Prefer", "respond-async")
+				}
+				ctx := context.WithValue(req.Context(), middleware.WorkspaceIDKey, wsID)
+				rctx := chi.NewRouteContext()
+				rctx.URLParams.Add("workspaceId", wsID.String())
+				rctx.URLParams.Add("id", userID.String())
+				req = req.WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+
+				uh.ReplaceUser(rec, req)
+
+				if rec.Code != http.StatusBadRequest {
+					t.Fatalf("status = %d, want 400 (not 202 Accepted); body=%s", rec.Code, rec.Body.String())
+				}
+				var resp map[string]any
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("invalid JSON: %v", err)
+				}
+				if resp["status"] != "400" || resp["scimType"] != "invalidValue" {
+					t.Fatalf("got status=%v scimType=%v, want 400 invalidValue", resp["status"], resp["scimType"])
+				}
+				asyncRepo.mu.Lock()
+				eventCount := len(asyncRepo.events)
+				asyncRepo.mu.Unlock()
+				if eventCount != 0 {
+					t.Fatalf("expected 0 async events queued for invalid userName, got %d", eventCount)
+				}
+			})
+		}
+	}
+}
+
 func TestUserHandler_OversizedAndDeepFilter_Returns400InvalidFilter(t *testing.T) {
 	t.Parallel()
 

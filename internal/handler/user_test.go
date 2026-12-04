@@ -294,50 +294,16 @@ func TestUserHandler_CreateUser_PasswordOver72UTF8BytesReturns400InvalidValue(t 
 	}
 }
 
-func TestUserHandler_ReplaceUser_InvalidPasswordReturns400BeforeAsyncDispatch(t *testing.T) {
-	t.Parallel()
+type invalidReplaceUserPayload struct {
+	name string
+	body map[string]any
+}
+
+func assertReplaceUserReturns400BeforeAsyncDispatch(t *testing.T, invalidPayloads []invalidReplaceUserPayload) {
+	t.Helper()
 
 	wsID := uuid.New()
 	userID := uuid.New()
-
-	invalidPayloads := []struct {
-		name string
-		body map[string]any
-	}{
-		{
-			name: "over 72 ASCII bytes",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": strings.Repeat("x", 73),
-			},
-		},
-		{
-			name: "empty password",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": "",
-			},
-		},
-		{
-			name: "non-string password",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": 12345,
-			},
-		},
-		{
-			name: "mixed valid password and invalid Password sibling",
-			body: map[string]any{
-				"schemas":  []string{scim.UserSchemaURN},
-				"userName": "alice@example.com",
-				"password": "ValidPassword!1",
-				"Password": 12345,
-			},
-		},
-	}
 
 	for _, tc := range invalidPayloads {
 		for _, asyncMode := range []bool{false, true} {
@@ -377,11 +343,93 @@ func TestUserHandler_ReplaceUser_InvalidPasswordReturns400BeforeAsyncDispatch(t 
 				eventCount := len(asyncRepo.events)
 				asyncRepo.mu.Unlock()
 				if eventCount != 0 {
-					t.Fatalf("expected 0 async events queued for invalid password, got %d", eventCount)
+					t.Fatalf("expected 0 async events queued, got %d", eventCount)
 				}
 			})
 		}
 	}
+}
+
+func TestUserHandler_ReplaceUser_InvalidPasswordReturns400BeforeAsyncDispatch(t *testing.T) {
+	t.Parallel()
+
+	assertReplaceUserReturns400BeforeAsyncDispatch(t, []invalidReplaceUserPayload{
+		{
+			name: "over 72 ASCII bytes",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": strings.Repeat("x", 73),
+			},
+		},
+		{
+			name: "empty password",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": "",
+			},
+		},
+		{
+			name: "non-string password",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": 12345,
+			},
+		},
+		{
+			name: "mixed valid password and invalid Password sibling",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "alice@example.com",
+				"password": "ValidPassword!1",
+				"Password": 12345,
+			},
+		},
+	})
+}
+
+func TestUserHandler_ReplaceUser_MissingOrInvalidUserNameReturns400BeforeAsyncDispatch(t *testing.T) {
+	t.Parallel()
+
+	assertReplaceUserReturns400BeforeAsyncDispatch(t, []invalidReplaceUserPayload{
+		{
+			name: "omitted userName",
+			body: map[string]any{
+				"schemas":     []string{scim.UserSchemaURN},
+				"displayName": "After",
+			},
+		},
+		{
+			name: "null userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": nil,
+			},
+		},
+		{
+			name: "empty userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "",
+			},
+		},
+		{
+			name: "whitespace userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": "   ",
+			},
+		},
+		{
+			name: "non-string userName",
+			body: map[string]any{
+				"schemas":  []string{scim.UserSchemaURN},
+				"userName": 12345,
+			},
+		},
+	})
 }
 
 func TestUserHandler_OversizedAndDeepFilter_Returns400InvalidFilter(t *testing.T) {

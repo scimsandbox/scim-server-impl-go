@@ -1224,4 +1224,32 @@ func TestApplyPatchOperations_RejectsNonASCIIUnicodeFoldedAttributeAndPathNames(
 	}
 }
 
+func TestApplyPatchOperations_RejectsEmptyAndWhitespaceUserName(t *testing.T) {
+	cases := []struct {
+		name string
+		op   map[string]any
+	}{
+		{"replace empty", map[string]any{"op": "replace", "path": "userName", "value": ""}},
+		{"replace whitespace", map[string]any{"op": "replace", "path": "userName", "value": "   "}},
+		{"add whitespace", map[string]any{"op": "add", "path": "userName", "value": "\t \n"}},
+		{"pathless replace whitespace", map[string]any{"op": "replace", "value": map[string]any{"userName": "   "}}},
+		{"replace null", map[string]any{"op": "replace", "path": "userName", "value": nil}},
+		{"replace non-string", map[string]any{"op": "replace", "path": "userName", "value": 123}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			u := &model.ScimUser{UserName: "alice@example.com"}
+			err := ApplyPatchOperations(u, []map[string]any{tc.op})
+			se, ok := err.(*ScimError)
+			if !ok || se.Status != 400 || se.ScimType != "invalidValue" {
+				t.Fatalf("%s: got %T %v, want 400 invalidValue", tc.name, err, err)
+			}
+			if u.UserName != "alice@example.com" {
+				t.Fatalf("%s: userName mutated to %q", tc.name, u.UserName)
+			}
+		})
+	}
+}
+
 

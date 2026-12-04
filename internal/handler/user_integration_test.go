@@ -282,6 +282,71 @@ func TestReplaceUser(t *testing.T) {
 	}
 }
 
+func TestReplaceUser_MissingUserNameReturns400AndPreservesState(t *testing.T) {
+	env := setupTestEnv(t)
+
+	wsID := uuid.New()
+	token := generateToken()
+	seedWorkspaceAndToken(t, env.ctx, wsID, token)
+
+	createBody := `{
+		"schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+		"userName": "required.put@example.com",
+		"displayName": "Before",
+		"active": true
+	}`
+	resp := doRequest(t, http.MethodPost, scimURL(env.server.URL, wsID, "/Users"), token, createBody)
+	respBody := readBody(t, resp)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: expected 201, got %d: %s", resp.StatusCode, respBody)
+	}
+
+	var created map[string]any
+	if err := json.Unmarshal([]byte(respBody), &created); err != nil {
+		t.Fatalf("unmarshal create: %v", err)
+	}
+	userID := created["id"].(string)
+	initialETag := resp.Header.Get("ETag")
+	if initialETag == "" {
+		t.Fatal("create response missing ETag header")
+	}
+
+	putBody := `{
+		"schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+		"displayName": "After"
+	}`
+	putResp := doRequest(t, http.MethodPut, scimURL(env.server.URL, wsID, "/Users/"+userID), token, putBody)
+	putRespBody := readBody(t, putResp)
+	if putResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("PUT without userName: expected 400, got %d: %s", putResp.StatusCode, putRespBody)
+	}
+
+	var errResp map[string]any
+	if err := json.Unmarshal([]byte(putRespBody), &errResp); err != nil {
+		t.Fatalf("unmarshal error response: %v", err)
+	}
+	if errResp["status"] != "400" || errResp["scimType"] != "invalidValue" {
+		t.Fatalf("got status=%v scimType=%v, want 400 invalidValue", errResp["status"], errResp["scimType"])
+	}
+
+	getResp := doRequest(t, http.MethodGet, scimURL(env.server.URL, wsID, "/Users/"+userID), token, "")
+	getRespBody := readBody(t, getResp)
+	if getResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET after rejected PUT: expected 200, got %d: %s", getResp.StatusCode, getRespBody)
+	}
+	if getResp.Header.Get("ETag") != initialETag {
+		t.Fatalf("ETag changed after rejected PUT: got %q, want %q", getResp.Header.Get("ETag"), initialETag)
+	}
+
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(getRespBody), &stored); err != nil {
+		t.Fatalf("unmarshal GET: %v", err)
+	}
+	if stored["userName"] != "required.put@example.com" || stored["displayName"] != "Before" {
+		t.Fatalf("stored state mutated after rejected PUT: userName=%v displayName=%v", stored["userName"], stored["displayName"])
+	}
+}
+
 func TestPatchUser(t *testing.T) {
 	env := setupTestEnv(t)
 

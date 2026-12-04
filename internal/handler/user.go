@@ -46,20 +46,40 @@ func NewUserHandler(
 	}
 }
 
+func prepareAndValidateUserInput(input map[string]any) (map[string]any, string, error) {
+	if err := scim.ValidatePasswordInput(input); err != nil {
+		return nil, "", err
+	}
+	normalized := scim.NormalizeUserInput(input)
+	userName, err := scim.ExtractRequiredUserName(normalized)
+	if err != nil {
+		return nil, "", err
+	}
+	return normalized, userName, nil
+}
+
+func readAndValidateUserInput(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	var input map[string]any
+	if err := readJSON(w, r, &input); err != nil {
+		writeReadJSONError(w, err)
+		return nil, false
+	}
+	normalized, _, err := prepareAndValidateUserInput(input)
+	if err != nil {
+		scim.WriteErrorFromAny(w, err)
+		return nil, false
+	}
+	return normalized, true
+}
+
 func (h *UserHandler) executeCreateUser(ctx context.Context, wsID uuid.UUID, baseURL string, body map[string]any) (*model.ScimUser, error) {
 	if h.userRepo == nil {
 		return nil, scim.NewScimError(http.StatusInternalServerError, "", "Internal error")
 	}
 
-	if err := scim.ValidatePasswordInput(body); err != nil {
+	body, userName, err := prepareAndValidateUserInput(body)
+	if err != nil {
 		return nil, err
-	}
-	body = scim.NormalizeUserInput(body)
-
-	userName, _ := body["userName"].(string)
-	userName = scim.NormalizeNFC(userName)
-	if userName == "" {
-		return nil, scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required")
 	}
 
 	exists, err := h.userRepo.ExistsByUserNameAndWorkspaceID(ctx, userName, wsID)
@@ -109,14 +129,11 @@ func (h *UserHandler) executeReplaceUser(ctx context.Context, wsID, userID uuid.
 		return nil, scim.NewScimError(http.StatusPreconditionFailed, "", "ETag mismatch")
 	}
 
-	if err := scim.ValidatePasswordInput(body); err != nil {
+	body, newUserName, err := prepareAndValidateUserInput(body)
+	if err != nil {
 		return nil, err
 	}
-	body = scim.NormalizeUserInput(body)
-
-	newUserName, _ := body["userName"].(string)
-	newUserName = scim.NormalizeNFC(newUserName)
-	if newUserName != "" && !strings.EqualFold(newUserName, user.UserName) {
+	if !strings.EqualFold(newUserName, user.UserName) {
 		exists, err := h.userRepo.ExistsByUserNameAndWorkspaceID(ctx, newUserName, wsID)
 		if err != nil {
 			return nil, scim.NewScimError(http.StatusInternalServerError, "", "Internal error")
@@ -232,22 +249,8 @@ func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var input map[string]any
-	if err := readJSON(w, r, &input); err != nil {
-		writeReadJSONError(w, err)
-		return
-	}
-
-	if err := scim.ValidatePasswordInput(input); err != nil {
-		scim.WriteErrorFromAny(w, err)
-		return
-	}
-	input = scim.NormalizeUserInput(input)
-
-	userName, _ := input["userName"].(string)
-	userName = scim.NormalizeNFC(userName)
-	if userName == "" {
-		scim.WriteScimError(w, scim.NewScimError(http.StatusBadRequest, "invalidValue", "userName is required"))
+	input, ok := readAndValidateUserInput(w, r)
+	if !ok {
 		return
 	}
 
@@ -440,16 +443,10 @@ func (h *UserHandler) ReplaceUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var input map[string]any
-	if err := readJSON(w, r, &input); err != nil {
-		writeReadJSONError(w, err)
+	input, ok := readAndValidateUserInput(w, r)
+	if !ok {
 		return
 	}
-	if err := scim.ValidatePasswordInput(input); err != nil {
-		scim.WriteErrorFromAny(w, err)
-		return
-	}
-	input = scim.NormalizeUserInput(input)
 
 	baseURL := buildBaseURL(r)
 	ifMatch := r.Header.Get("If-Match")
